@@ -19,5 +19,8 @@
   },
   "devDependencies": {
     "nodemon": "^3.0.1"
+  },
+  "allowScripts": {
+    "bcrypt@5.1.0": true
   }
 }
