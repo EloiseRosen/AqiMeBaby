@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-const URL = process.env.REACT_APP_URL;
+const URL = import.meta.env.REACT_APP_URL;
 
 
 /**

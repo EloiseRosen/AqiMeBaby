@@ -7,7 +7,7 @@ import Alerts from './Alerts';
 import ResetPw from './ResetPw';
 import Footer from './Footer';
 
-const URL = process.env.REACT_APP_URL;
+const URL = import.meta.env.REACT_APP_URL;
 
 
 /**
