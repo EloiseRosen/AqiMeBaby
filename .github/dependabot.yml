@@ -7,6 +7,11 @@ updates:
       - "/frontend"
     schedule:
       interval: "weekly"
+    # Security fixes only: 0 turns off routine version-update PRs.
+    # Security PRs have their own limit, so they still open.
+    open-pull-requests-limit: 0
     groups:
-      minor-and-patch:
-        update-types: ["minor", "patch"]
+      # All security fixes in one PR, major-version bumps included.
+      security-fixes:
+        applies-to: security-updates
+        patterns: ["*"]
