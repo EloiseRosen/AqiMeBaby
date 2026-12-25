@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-const URL = import.meta.env.REACT_APP_URL;
+const URL = import.meta.env.REACT_APP_URL || '';
 
 
 /**
@@ -50,15 +50,11 @@ function Login(props) {
         
       } else {
         const responseBody = await response.json();
-        if (responseBody.error === 'No account has this email' || responseBody.error === 'Invalid password') {
-          setErrorMsg('Invalid email or password');
-        } else {
-          setErrorMsg(responseBody.error);
-        }
+        setErrorMsg(responseBody.error);
       }
     } catch (error) {
       console.error('Error:', error);
-      setErrorMsg(error);
+      setErrorMsg('Unable to sign in. Please try again.');
     }
   }
 
@@ -68,14 +64,14 @@ function Login(props) {
    */
   async function handleForgotPwClick() {
     try {
-      setErrorMsg('If an account with the typed-in email exists, a password reset email has been sent.');
       const response = await fetch(`${URL}/api/requestPasswordReset`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({'email': email}),
       });
-    } catch (err) {
-      console.error('error:', err);
+      setErrorMsg(response.ok ? await response.text() : (await response.json()).error);
+    } catch {
+      setErrorMsg('Unable to request a password reset. Please try again.');
     }
   }
   
@@ -84,6 +80,7 @@ function Login(props) {
       {props.pwResetSuccessMsg !== '' && <p className='pw-reset-success-msg'>{props.pwResetSuccessMsg}</p>}
       <h2>{isCreatingAccount ? 'Create Account' : 'Log In'}</h2>
 
+      {isCreatingAccount && <p>Use at least 15 characters for your password.</p>}
       <form onSubmit={handleSubmit}>
         <input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} />
 

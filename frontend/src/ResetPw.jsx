@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-const URL = import.meta.env.REACT_APP_URL;
+const URL = import.meta.env.REACT_APP_URL || '';
 
 
 /**
@@ -35,13 +35,14 @@ function ResetPw(props) {
       }
     } catch (err) {
       console.error('Error:', err);
-      setErrorMsg(err);
+      setErrorMsg('Unable to reset password. Please try again.');
     }
   }
 
   return (
     <div className="login-container">
       <h2>Reset Password</h2>
+      <p>Use at least 15 characters.</p>
 
       <form onSubmit={handleSubmit}>
         <div className="pw-div">
@@ -62,6 +63,7 @@ function ResetPw(props) {
         </button>
       </form>
       {errorMsg !== '' && <p className="error-msg">{errorMsg}</p>}
+      <a href="/">Back to login</a>
 
     </div>
   );
