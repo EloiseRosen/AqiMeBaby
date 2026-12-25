@@ -7,7 +7,7 @@ import Alerts from './Alerts';
 import ResetPw from './ResetPw';
 import Footer from './Footer';
 
-const URL = import.meta.env.REACT_APP_URL || '';
+import { api } from './api';
 
 
 /**
@@ -21,49 +21,32 @@ function App({ resetToken }) {
   const [pwResetSuccessMsg, setPwResetSuccessMsg] = useState('');
   const [accountPwResetMsg, setAccountPwResetMsg] = useState('');
 
-  /**
-   * When we receive a 401, the user logs out, or the user deletes their 
-   * account:
-   * delete JWT, set user to logged out, and remove any previous 
-   * success message.
-   */
+  const [logoutError, setLogoutError] = useState('');
+
   function handleUnauthorized() {
     setIsLoggedIn(false);
-    localStorage.removeItem('token');
     setPwResetSuccessMsg('');
+    setLogoutError('');
   }
 
-  /**
-   * When component mounts, check whether user is authenticated, and update state 
-   * accordingly.
-   * Empty dependency array -> run once on component mount.
-   */
-  useEffect(() => {
-    async function verifyJwt() {
-      const token = localStorage.getItem('token');
-      if (token) {
-        try {
-          // check if their token is still valid
-          const response = await fetch(`${URL}/api/jwt`, {
-            method: 'GET',
-            headers: {'Authorization': token},
-          });
-
-          if (response.status === 200) {
-            setIsLoggedIn(true);
-            setPwResetSuccessMsg('');
-          } else {
-            handleUnauthorized();
-          }
-
-        } catch (error) {
-          console.error('Error:', error);
-          handleUnauthorized();
-        }
-      }
+  async function logout() {
+    try {
+      const response = await api('logout', { method: 'POST' });
+      if (!response.ok) throw new Error();
+      handleUnauthorized();
+    } catch {
+      setLogoutError('Unable to log out. Please try again.');
     }
-    if (!resetToken) verifyJwt();
-  }, []);
+  }
+
+  useEffect(() => {
+    if (resetToken) return;
+    let active = true;
+    api('jwt').then(response => {
+      if (active && response.ok) setIsLoggedIn(true);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [resetToken]);
 
   /**
    * When password reset is successful, remove password reset token, set password reset success message, and
@@ -78,7 +61,8 @@ function App({ resetToken }) {
   return (
     <>
       <div className="main">
-        {isLoggedIn && <Logout onLogout={handleUnauthorized} />}
+        {isLoggedIn && <Logout onLogout={logout} />}
+        {logoutError && <p role="alert">{logoutError}</p>}
         <Header isLoggedIn={isLoggedIn} />
         {pwResetToken !== null ? (
           <ResetPw onPwResetSuccess={handlePwResetSuccess} pwResetToken={pwResetToken}/>

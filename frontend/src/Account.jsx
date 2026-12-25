@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-const URL = import.meta.env.REACT_APP_URL || '';
+import { api } from './api';
 
 
 /**
@@ -10,7 +10,19 @@ const URL = import.meta.env.REACT_APP_URL || '';
  */
 function Account(props) {
   const [email, setEmail] = useState('');
-  const [emailConfirmed, setEmailConfirmed] = useState(false);
+  const [emailConfirmed, setEmailConfirmed] = useState(null);
+  const [verification, setVerification] = useState('');
+
+  async function resend() {
+    try {
+      const response = await api('resendConfirmation', {method: 'POST'});
+      if (response.status === 401) return props.onUnauthorized();
+      const data = await response.json();
+      setVerification(data.message || data.error);
+    } catch {
+      setVerification('Could not send verification email.');
+    }
+  }
 
   /**
    * Fetch the email address associated with this account.
@@ -18,9 +30,7 @@ function Account(props) {
    */
   async function fetchEmail() {
     try {
-      const response = await fetch(`${URL}/api/email`,
-                                  {headers: {Authorization: localStorage.getItem('token')}}
-      );
+      const response = await api('email');
 
       // got back a 401 so we should be logged out (in which case this component doesn't render)
       if (response.status === 401) {
@@ -56,9 +66,8 @@ function Account(props) {
     }
 
     try {
-      const response = await fetch(`${URL}/api/account`, {
-          method: 'DELETE', 
-          headers: {'Authorization': localStorage.getItem('token')}
+      const response = await api('account', {
+          method: 'DELETE',
         }
       );
 
@@ -84,7 +93,7 @@ function Account(props) {
    */
   async function handleForgotPwClick() {
     try {
-      const response = await fetch(`${URL}/api/requestPasswordReset`, {
+      const response = await api('requestPasswordReset', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({'email': email}),
@@ -109,7 +118,11 @@ function Account(props) {
             Delete Account
           </button>
         </div>
-        {emailConfirmed === false && <p className="error-msg account">Email unconfirmed so alerts can't be sent (check spam folder if missing); refresh page to refresh status</p>}
+        {emailConfirmed === false && <div>
+          <p>Confirm your email before alerts can be sent. Check your spam folder.</p>
+          <button className="blue-button" onClick={resend}>Resend confirmation</button>
+          <p role="status">{verification}</p>
+        </div>}
         {props.accountPwResetMsg !== '' && <p className="error-msg account pw-reset">{props.accountPwResetMsg}</p>}
       </div>
     </>

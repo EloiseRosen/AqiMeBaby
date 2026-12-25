@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-const URL = import.meta.env.REACT_APP_URL || '';
+import { api } from './api';
 
 
 /**
@@ -26,13 +26,13 @@ function Login(props) {
   /**
    * When user clicks Login button or Create Account button, send the entered email and 
    * password to backend. If there's an issue, display appropriate error message. If 
-   * successful, set JWT, and set state to logged in.
+   * successful, the browser receives a session cookie.
    */
   async function handleSubmit(e) {
     e.preventDefault();
-    const url = isCreatingAccount ? `${URL}/api/account` : `${URL}/api/login`;
+    const url = isCreatingAccount ? 'account' : 'login';
     try {
-      const response = await fetch(url, {
+      const response = await api(url, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({email, pw}),
@@ -43,9 +43,6 @@ function Login(props) {
         props.setPwResetSuccessMsg('');
         props.setAccountPwResetMsg('');
 
-        // for create account and login paths, response body is our JWT ({token: token})
-        const responseBody = await response.json();
-        localStorage.setItem('token', responseBody.token);
         props.setIsLoggedIn(true); 
         
       } else {
@@ -64,7 +61,7 @@ function Login(props) {
    */
   async function handleForgotPwClick() {
     try {
-      const response = await fetch(`${URL}/api/requestPasswordReset`, {
+      const response = await api('requestPasswordReset', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({'email': email}),

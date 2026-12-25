@@ -1,16 +1,7 @@
-const dotenv = require('dotenv');
+require('dotenv').config();
 const { Pool } = require('pg');
+const { databaseOptions } = require('./db-config');
 
-dotenv.config(); // populate environment variables
-const isProd = (process.env.NODE_ENV === 'production');
-
-
-/**
- * Create a Postgres connection pool.
- */
-const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: isProd ? { rejectUnauthorized: false } : false, // require SSL db connection in prod but not dev
-});
-
+const pool = new Pool(databaseOptions(process.env.DATABASE_URL, process.env.NODE_ENV === 'production'));
+pool.on('error', () => console.error('Idle database connection failed'));
 module.exports = pool;

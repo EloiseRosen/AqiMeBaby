@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 
-const URL = import.meta.env.REACT_APP_URL || '';
+import { api } from './api';
 
 
 /**
@@ -21,7 +21,7 @@ function ResetPw(props) {
   async function handleSubmit(e) {
     e.preventDefault();
     try {
-      const response = await fetch(`${URL}/api/resetPassword`, {
+      const response = await api('resetPassword', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({newPw: pw, pwResetToken: props.pwResetToken}),

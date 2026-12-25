@@ -1,80 +1,101 @@
-const fetch = require('node-fetch');
-const sgMail = require('@sendgrid/mail');
-const pool = require('../backend/db-connection.js');
-
-sgMail.setApiKey(process.env.SENDGRID_API_KEY);
-
 function htmlText(value) {
   return String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 }
 
-
-/**
- * Sleep for 65 milliseconds between requests. Then max # of AQI requests in a second
- * is 15.4, and max # of requests in a minute is 923.
- */
-function sleep() {
-  return new Promise(resolve => setTimeout(resolve, 65));
-}
-
-/**
- * Get alerts associated with accounts where confirmed_email is true. For each alert, send out 
- * email if the alert conditions have been met.
- * Sleep to stay within API limits.
- */
-async function sendEmails() {
-  try {
-    const alertQuery = await pool.query('SELECT alert.id, alert.location_name, alert.latitude, alert.longitude, alert.alert_level, alert.alert_active_last_check, account.email FROM alert inner join account on alert.account_id = account.id where account.confirmed_email = true');
-    for (const alertRow of alertQuery.rows) {
-      // Validate historical rows too. PostgreSQL can return decimal strings.
-      const lat = Number(alertRow.latitude);
-      const long = Number(alertRow.longitude);
-      if (alertRow.latitude == null || alertRow.longitude == null || !Number.isFinite(lat) ||
-          !Number.isFinite(long) || Math.abs(lat) > 90 || Math.abs(long) > 180) continue;
-      const response = await fetch(`https://api.waqi.info/feed/geo:${lat};${long}/?token=${process.env.AQI_API_TOKEN}`);
-      await sleep();
-      const responseBody = await response.json();
-
-      // newly crossed above alert threshold
-      if (responseBody.status === "ok" && responseBody.data.aqi > alertRow.alert_level && !alertRow.alert_active_last_check) {
-        try {
-          await sgMail.send({
-            'to': alertRow.email,
-            'from': 'aqimebaby@aqimebaby.com',
-            'subject': `AQI in ${alertRow.location_name} has crossed above your threshold`,
-            'text': `The AQI in ${alertRow.location_name} has crossed above your threshold of ${alertRow.alert_level}. It is now ${responseBody.data.aqi}. You will receive another email when it crosses back below.\n\nLove,\nAQI Me Baby\n\nIf you'd like to help cover the cost of these alerts, you can donate at buymeacoffee.com/eloiserosen`,
-            'html': `<p>The AQI in <strong>${htmlText(alertRow.location_name)}</strong> has crossed above your threshold of <strong>${htmlText(alertRow.alert_level)}</strong>. It is now <strong>${htmlText(responseBody.data.aqi)}</strong>. You will receive another email when it crosses back below.</p><p>Love,<br>AQI Me Baby</p>
-            <img src="https://i.imgur.com/Inz6kz1.png" style="max-width:70px;" alt="happy cloud" />
-            <br><p style="color: gray;">If you'd like to help cover the cost of these alerts, you can donate <a href="https://www.buymeacoffee.com/eloiserosen">here</a>.</p>
-            `
-          });
-          await pool.query('UPDATE alert SET alert_active_last_check = TRUE WHERE id = $1', [alertRow.id]);
-        } catch (err) {
-          console.error('Failed to send above-threshold alert');
-        }
-
-      // new crossed below alert threshold
-      } else if (responseBody.status === "ok" && responseBody.data.aqi < alertRow.alert_level  && alertRow.alert_active_last_check) {
-        try {
-          await sgMail.send({
-            'to': alertRow.email,
-            'from': 'aqimebaby@aqimebaby.com',
-            'subject': `AQI in ${alertRow.location_name} has crossed back below your threshold`,
-            'text': `The AQI in ${alertRow.location_name} has crossed back below your threshold of ${alertRow.alert_level}. It is now ${responseBody.data.aqi}.\n\nLove,\nAQI Me Baby\n\nIf you'd like to help cover the cost of these alerts, you can donate at buymeacoffee.com/eloiserosen`,
-            'html': `<p>The AQI in <strong>${htmlText(alertRow.location_name)}</strong> has crossed back below your threshold of <strong>${htmlText(alertRow.alert_level)}</strong>. It is now <strong>${htmlText(responseBody.data.aqi)}</strong>.</p><p>Love,<br>AQI Me Baby</p>
-            <img src="https://i.imgur.com/Inz6kz1.png" style="max-width:70px;" alt="happy cloud" />
-            <br><p style="color: gray;">If you'd like to help cover the cost of these alerts, you can donate <a href="https://www.buymeacoffee.com/eloiserosen">here</a>.</p>
-            `
-          });
-          await pool.query('UPDATE alert SET alert_active_last_check = FALSE WHERE id = $1', [alertRow.id]);
-        } catch (err) {
-          console.error('Failed to send below-threshold alert');
-        }
-      }
-
-    }
-  } catch (err) {
-    console.error('Unable to process AQI alerts');
+function notification(alertRow, responseBody, above) {
+  if (above) {
+    return {
+      'to': alertRow.email,
+      'from': 'aqimebaby@aqimebaby.com',
+      'subject': `AQI in ${alertRow.location_name} has crossed above your threshold`,
+      'text': `The AQI in ${alertRow.location_name} has crossed above your threshold of ${alertRow.alert_level}. It is now ${responseBody.data.aqi}. You will receive another email when it crosses back below.\n\nLove,\nAQI Me Baby\n\nIf you'd like to help cover the cost of these alerts, you can donate at buymeacoffee.com/eloiserosen`,
+      'html': `<p>The AQI in <strong>${htmlText(alertRow.location_name)}</strong> has crossed above your threshold of <strong>${htmlText(alertRow.alert_level)}</strong>. It is now <strong>${htmlText(responseBody.data.aqi)}</strong>. You will receive another email when it crosses back below.</p><p>Love,<br>AQI Me Baby</p>
+      <img src="https://i.imgur.com/Inz6kz1.png" style="max-width:70px;" alt="happy cloud" />
+      <br><p style="color: gray;">If you'd like to help cover the cost of these alerts, you can donate <a href="https://www.buymeacoffee.com/eloiserosen">here</a>.</p>
+      `
+    };
+  } else {
+    return {
+      'to': alertRow.email,
+      'from': 'aqimebaby@aqimebaby.com',
+      'subject': `AQI in ${alertRow.location_name} has crossed back below your threshold`,
+      'text': `The AQI in ${alertRow.location_name} has crossed back below your threshold of ${alertRow.alert_level}. It is now ${responseBody.data.aqi}.\n\nLove,\nAQI Me Baby\n\nIf you'd like to help cover the cost of these alerts, you can donate at buymeacoffee.com/eloiserosen`,
+      'html': `<p>The AQI in <strong>${htmlText(alertRow.location_name)}</strong> has crossed back below your threshold of <strong>${htmlText(alertRow.alert_level)}</strong>. It is now <strong>${htmlText(responseBody.data.aqi)}</strong>.</p><p>Love,<br>AQI Me Baby</p>
+      <img src="https://i.imgur.com/Inz6kz1.png" style="max-width:70px;" alt="happy cloud" />
+      <br><p style="color: gray;">If you'd like to help cover the cost of these alerts, you can donate <a href="https://www.buymeacoffee.com/eloiserosen">here</a>.</p>
+      `
+    };
   }
 }
-sendEmails();
+
+const LOOKUP_LIMIT = 1000;
+const MAIL_LIMIT = 250;
+
+async function sendEmails({pool, fetch, mail, sleep = ms => new Promise(resolve => setTimeout(resolve, ms))}) {
+  const stats = {lookups: 0, sent: 0, failed: 0, invalid: 0, deferred: 0, capped: false};
+  // Random order avoids starving the same rows on every capped run.
+  const {rows} = await pool.query(
+    'SELECT alert.id, alert.location_name, alert.latitude, alert.longitude, alert.alert_level, ' +
+    'alert.alert_active_last_check, account.email FROM alert INNER JOIN account ' +
+    'ON alert.account_id = account.id WHERE account.confirmed_email = true ORDER BY random() LIMIT $1',
+    [LOOKUP_LIMIT + 1]);
+  stats.capped = rows.length > LOOKUP_LIMIT;
+  let mailAttempts = 0;
+  for (const row of rows.slice(0, LOOKUP_LIMIT)) {
+    const lat = Number(row.latitude);
+    const long = Number(row.longitude);
+    if (row.latitude == null || row.longitude == null || !Number.isFinite(lat) ||
+        !Number.isFinite(long) || Math.abs(lat) > 90 || Math.abs(long) > 180) {
+      stats.invalid++;
+      continue;
+    }
+    try {
+      if (stats.lookups) await sleep(65);
+      stats.lookups++;
+      const response = await fetch(
+        `https://api.waqi.info/feed/geo:${lat};${long}/?token=${process.env.AQI_API_TOKEN}`,
+        { signal: AbortSignal.timeout(5000), redirect: 'error', size: 512 * 1024 });
+      if (!response.ok) throw new Error('AQI unavailable');
+      const body = await response.json();
+      if (body.status !== 'ok' || !Number.isFinite(body.data?.aqi)) {
+        stats.invalid++;
+        continue;
+      }
+
+      const above = body.data.aqi > row.alert_level;
+      const below = body.data.aqi < row.alert_level;
+      if (!(above && !row.alert_active_last_check || below && row.alert_active_last_check)) continue;
+      if (mailAttempts >= MAIL_LIMIT) {
+        stats.deferred++;
+        continue;
+      }
+      mailAttempts++;
+      await mail.send(notification(row, body, above));
+      stats.sent++;
+      await pool.query('UPDATE alert SET alert_active_last_check = $1 WHERE id = $2', [above, row.id]);
+    } catch {
+      // Upstream errors can include the API key, location or recipient.
+      stats.failed++;
+    }
+  }
+  return stats;
+}
+
+if (require.main === module) {
+  const pool = require('../backend/db-connection.js');
+  const mail = require('@sendgrid/mail');
+  mail.setApiKey(process.env.SENDGRID_API_KEY);
+  mail.setTimeout(5000);
+  console.log(JSON.stringify({event: 'aqi_job_started'}));
+  sendEmails({pool, fetch: require('node-fetch'), mail}).then(stats => {
+    console.log(JSON.stringify({ event: 'aqi_job_complete', ...stats }));
+    if (stats.capped || stats.deferred || stats.failed || stats.invalid || stats.sent >= 100) {
+      console.warn(JSON.stringify({ event: 'activity_warning', operation: 'aqi_job', ...stats }));
+    }
+  }).catch(() => {
+    console.error(JSON.stringify({ event: 'aqi_job_failed' }));
+    process.exitCode = 1;
+  }).finally(() => pool.end());
+}
+
+module.exports = {sendEmails, LOOKUP_LIMIT, MAIL_LIMIT};

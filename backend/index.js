@@ -3,12 +3,16 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const pool = require('./db-connection.js');
+const { createAlert, maxAlerts } = require('./alerts');
+const { record } = require('./activity');
+const { confirmationRoutes, sendConfirmation } = require('./confirmation');
 const bcrypt = require('bcrypt');
-const { authLimit, signSession, signReset, verifyToken, checkJwt, validEmail, passwordError } = require('./auth.js');
+const { authLimit, startSession, endSession, signReset, verifyToken, checkJwt, validEmail, passwordError } = require('./auth.js');
 const sgMail = require('@sendgrid/mail');
 const { v4: uuidv4 } = require('uuid');
 
 sgMail.setApiKey(process.env.SENDGRID_API_KEY);
+sgMail.setTimeout(5000);
 const PORT = process.env.PORT || 3001;
 
 
@@ -21,6 +25,7 @@ if (production) app.set('trust proxy', 1);
 app.use((req, res, next) => {
   if (production) {
     if (req.get('X-Forwarded-Proto') !== 'https') {
+      if (req.path === '/api/confirmEmail') return res.redirect(303, 'https://www.aqimebaby.com/#confirmEmail=expired');
       if (['GET', 'HEAD'].includes(req.method) && req.originalUrl.startsWith('/')) {
         return res.redirect(301, 'https://www.aqimebaby.com' + req.originalUrl);
       }
@@ -37,13 +42,21 @@ app.use((req, res, next) => {
   next();
 });
 app.use('/api', (req, res, next) => {
+  // A visit from a signed-out browser always checks its cookie once.
+  const sessionCheck = req.path === '/jwt';
+  res.once('finish', () => {
+    if (res.statusCode >= 500) record('server_error');
+    else if (res.statusCode === 429) record('rate_limited');
+    else if (res.statusCode === 401) { if (!sessionCheck) record('unauthorized'); }
+    else if (res.statusCode >= 400 && res.statusCode !== 404) record('invalid');
+  });
   res.set({'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer'});
   next();
 });
-app.use(cors({origin: production
+const allowedOrigins = production
   ? ['https://aqimebaby.com', 'https://www.aqimebaby.com']
-  : ['http://localhost:3000', 'http://127.0.0.1:3000'],
-}));
+  : ['http://localhost:3000', 'http://127.0.0.1:3000'];
+app.use(cors({origin: allowedOrigins, credentials: true}));
 app.use(express.json({limit: '16kb'}));
 app.use((error, req, res, next) => {
   // Avoid logging parser errors that include part of a submitted password.
@@ -51,6 +64,21 @@ app.use((error, req, res, next) => {
   return res.status(400).json({error: 'Invalid request body.'});
 });
 app.use(express.static(path.join(__dirname, '../frontend/build')));
+
+// A custom header forces cross-origin JS through a preflight. Check the
+// actual Origin as well, including login and logout.
+app.use('/api', (req, res, next) => {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+  if (req.get('X-AQI-Request') !== '1' || !allowedOrigins.includes(req.get('Origin'))) {
+    return res.status(403).json({error: 'Open AQI Me Baby and try again.'});
+  }
+  next();
+});
+
+app.post('/api/logout', (_req, res) => {
+  endSession(res);
+  res.sendStatus(204);
+});
 
 const resetAccepted = 'If that account exists, a password reset email will be sent.';
 
@@ -83,7 +111,9 @@ app.post('/api/requestPasswordReset', authLimit(10), limitResetEmail, async (req
         <img src="https://i.imgur.com/Inz6kz1.png" style="max-width:70px;" alt="happy cloud" />
         <br><br><p>P.S. If you didn't request a password reset, you can ignore this email.</p>`
     });
+    record('reset_sent');
   } catch {
+    if (res.headersSent) record('mail_failed');
     // Provider errors may contain the message, recipient and link.
     console.error('Password reset request failed');
     if (!res.headersSent) res.status(500).json({error: 'Unable to request a password reset.'});
@@ -104,6 +134,8 @@ app.post('/api/resetPassword', authLimit(10), async (req, res) => {
       'UPDATE account SET pw = $1, pw_reset_token = NULL WHERE pw_reset_token = $2',
       [pw, reset.nonce]);
     if (!result.rowCount) return res.status(400).json(invalid);
+    record('reset_done');
+    endSession(res);
     res.json({message: 'Password updated successfully.'});
   } catch {
     console.error('Password reset failed');
@@ -111,24 +143,7 @@ app.post('/api/resetPassword', authLimit(10), async (req, res) => {
   }
 });
 
-/**
- * Route to confirm email.
- * Check supplied token against database. If it matches, mark the email confirmed.
- * Send back error or success message accordingly.
- */
-app.get('/api/confirmEmail', async (req, res) => {
-  try {
-    const query = await pool.query('SELECT * FROM account WHERE email_verification_token = $1', [req.query.token]);
-    if (!query.rows.length) {
-      res.send('<h2 style="margin:20px;">Invalid verification token</h2>');
-    } else {
-      await pool.query('UPDATE account SET confirmed_email = true WHERE email_verification_token = $1', [req.query.token]);
-      res.send('<h2 style="margin:20px;">Email confirmed!</h2>');
-    }
-  } catch (err) {
-    res.status(400).send('Unable to confirm email.');
-  }
-});
+confirmationRoutes(app);
 
 /**
  * Sometimes the frontend just needs to know if a JWT is valid.
@@ -167,13 +182,15 @@ app.post('/api/alerts', checkJwt, authLimit(30), async (req, res) => {
       return res.status(400).json({error: 'AQI must be a whole number from 1 to 500.'});
     }
 
-    // don't allow creation of duplicate alerts
-    const matchingAlertsQuery = await pool.query('SELECT * FROM alert WHERE account_id = $1 and location_name = $2 and alert_level = $3', [req.jwtPayload.id, location, Number(aqi)]);
-    if (matchingAlertsQuery.rows.length > 0) {
+    const outcome = await createAlert(req.jwtPayload.id, Number(aqi), location.trim(), lat, long);
+    if (outcome === 'limit') {
+      record('alert_limit');
+      return res.status(409).json({error: 'You can save up to ' + maxAlerts + ' alerts.'});
+    }
+    if (outcome === 'duplicate') {
       return res.status(400).json({error: 'An alert is already set for this location and AQI'});
     }
-
-    await pool.query('INSERT INTO alert (account_id, alert_level, location_name, latitude, longitude) VALUES ($1, $2, $3, $4, $5)', [req.jwtPayload.id, Number(aqi), location, lat, long]);
+    record('alert_created');
     return res.json({message: 'alert successfully created'});
 
   } catch (err) {
@@ -187,7 +204,11 @@ app.post('/api/alerts', checkJwt, authLimit(30), async (req, res) => {
  */
 app.delete('/api/alerts/:id', checkJwt, async (req, res) => {
   try {
-    await pool.query('DELETE FROM alert WHERE account_id = $1 and id = $2', [req.jwtPayload.id, req.params.id]);
+    if (!/^(?:[1-9]\d{0,18}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i.test(req.params.id)) {
+      return res.status(400).json({error: 'Invalid alert ID.'});
+    }
+    const result = await pool.query('DELETE FROM alert WHERE account_id = $1 and id::text = $2', [req.jwtPayload.id, req.params.id]);
+    if (result.rowCount) record('alert_deleted');
     return res.json({message: 'alert successfully deleted'});
   } catch (err) {
     console.error('Unable to delete alert');
@@ -217,8 +238,12 @@ app.post('/api/login', authLimit(10, {skipSuccessfulRequests: true}), async (req
   try {
     const { rows } = await pool.query('SELECT id, pw FROM account WHERE email = $1', [email]);
     const matches = await bcrypt.compare(pw, rows[0]?.pw || dummyHash);
-    if (!matches || !rows.length) return res.status(401).json(invalid);
-    return res.json({token: signSession(rows[0])});
+    if (!matches || !rows.length) {
+      record('login_rejected');
+      return res.status(401).json(invalid);
+    }
+    record('login_ok');
+    return startSession(res, rows[0]);
   } catch {
     console.error('Login failed');
     res.status(500).json({error: 'An error occurred while signing in.'});
@@ -245,24 +270,9 @@ app.post('/api/account', authLimit(5), async (req, res) => {
     const saltedHashedPw = await bcrypt.hash(req.body.pw, salt);
     const newRowQuery = await pool.query('INSERT INTO account (email, pw) VALUES ($1, $2) RETURNING *', [req.body.email, saltedHashedPw]);
 
-    // send email verification request
-    try {
-      await sgMail.send({
-        'to': newRowQuery.rows[0].email,
-        'from': 'aqimebaby@aqimebaby.com',
-        'subject': `Verify your AQI Me Baby email address`,
-        'text': `Visit here to verify your email:\nhttps://www.aqimebaby.com/api/confirmEmail?token=${newRowQuery.rows[0].email_verification_token}\n\nLove,\nAQI Me Baby\n\nP.S. If you didn't just create an AQI Me Baby account, you can ignore this email.`,
-        'html': `<p>Click <a href="https://www.aqimebaby.com/api/confirmEmail?token=${newRowQuery.rows[0].email_verification_token}">here</a> to verify your email.</p><p>Love,<br>AQI Me Baby</p>
-        <img src="https://i.imgur.com/Inz6kz1.png" style="max-width:70px;" alt="happy cloud" />
-        <br><br><p>P.S. If you didn't just create an <strong>AQI Me Baby</strong> account, you can ignore this email.</p>
-        `
-      });
-    } catch (err) {
-      console.error('Error sending verification email');
-    }
-
-    // want users to be signed in after they create account, so create and send back JWT
-    return res.json({token: signSession(newRowQuery.rows[0])});
+    record('account_created');
+    await sendConfirmation(newRowQuery.rows[0]);
+    return startSession(res, newRowQuery.rows[0]);
   } catch (err) {
     console.error('Account creation failed');
     res.status(500).json({error: 'an error occurred'});
@@ -275,11 +285,18 @@ app.post('/api/account', authLimit(5), async (req, res) => {
 app.delete('/api/account', checkJwt, async (req, res) => {
   try {
     await pool.query('DELETE FROM account WHERE id = $1', [req.jwtPayload.id]);
+    endSession(res);
+    record('account_deleted');
     return res.json({message: 'account successfully deleted'});
   } catch (err) {
     console.error('Unable to delete account');
     res.status(500).json({error: 'an error occurred while deleting account'});
   }
+});
+
+app.use('/api', (_req, res) => {
+  record('unknown_api');
+  res.status(404).json({error: 'Unknown API route.'});
 });
 
 if (require.main === module) {

@@ -8,6 +8,7 @@ export default defineConfig({
   envPrefix: 'REACT_APP_',
   server: {
     port: 3000,
+    proxy: { '/api': 'http://localhost:3001' },
   },
   build: {
     // The backend serves ../frontend/build.
