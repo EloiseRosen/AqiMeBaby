@@ -3,6 +3,7 @@ const { once } = require('node:events');
 const assert = require('node:assert/strict');
 const bcrypt = require('bcrypt');
 
+process.env.ACTIVITY_WEBHOOK_URL = '';
 process.env.NODE_ENV = 'production';
 process.env.DATABASE_URL = 'postgres://example.invalid/test';
 process.env.JWT_SECRET = 'test-only-signing-secret';
@@ -277,3 +278,25 @@ test('remote DB connections validate certificates and cannot be downgraded by UR
   assert.equal(cfg.ssl.rejectUnauthorized, true);
   assert(!cfg.connectionString.includes('sslmode'));
 });
+
+test('optional warnings send one aggregate over HTTPS without forwarding redirects or errors', async t => {
+  const { monitor } = require('../activity');
+  const { deliverWarning } = require('../notify');
+  const send = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }))
+  const error = t.mock.method(console, 'error', () => {})
+  const counter = monitor(() => {}, 'https://notify.invalid/private')
+  for (let i = 0; i < 4; i++) counter.record('server_error')
+  assert.equal(send.mock.callCount(), 1)
+  const options = send.mock.calls[0].arguments[1]
+  assert.equal(options.redirect, 'error')
+  assert.deepEqual(JSON.parse(options.body), {
+    event: 'activity_warning', operation: 'server_error', count: 3, service: 'aqimebaby',
+  })
+  await deliverWarning(undefined, '{}')
+  await deliverWarning('http://notify.invalid/private', '{}')
+  assert.equal(send.mock.callCount(), 1)
+  await deliverWarning('https://notify.invalid/private', '{}', async () => { throw new Error('private') })
+  assert.deepEqual(error.mock.calls.map(call => call.arguments), [
+    ['{"event":"activity_delivery_failed"}'], ['{"event":"activity_delivery_failed"}'],
+  ])
+})

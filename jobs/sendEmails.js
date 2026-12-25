@@ -81,21 +81,36 @@ async function sendEmails({pool, fetch, mail, sleep = ms => new Promise(resolve 
   return stats;
 }
 
+const { deliverWarning } = require('../backend/notify');
+
+// A separate heartbeat lets an external monitor notice an entirely missed run.
+async function reportJob(stats, env = process.env, send = deliverWarning) {
+  if (!stats) {
+    console.error(JSON.stringify({event: 'aqi_job_failed'}));
+    await send(env.ACTIVITY_WEBHOOK_URL, JSON.stringify({service: 'aqimebaby', event: 'aqi_job_failed'}));
+    return;
+  }
+  console.log(JSON.stringify({event: 'aqi_job_complete', ...stats}));
+  await send(env.AQI_JOB_HEARTBEAT_URL, JSON.stringify({event: 'aqi_job_complete'}));
+  if (stats.capped || stats.deferred || stats.failed || stats.invalid || stats.sent >= 100) {
+    const warning = JSON.stringify({service: 'aqimebaby', event: 'activity_warning', operation: 'aqi_job', ...stats});
+    console.warn(warning);
+    await send(env.ACTIVITY_WEBHOOK_URL, warning);
+  }
+}
+
 if (require.main === module) {
   const pool = require('../backend/db-connection.js');
   const mail = require('@sendgrid/mail');
   mail.setApiKey(process.env.SENDGRID_API_KEY);
   mail.setTimeout(5000);
   console.log(JSON.stringify({event: 'aqi_job_started'}));
-  sendEmails({pool, fetch: require('node-fetch'), mail}).then(stats => {
-    console.log(JSON.stringify({ event: 'aqi_job_complete', ...stats }));
-    if (stats.capped || stats.deferred || stats.failed || stats.invalid || stats.sent >= 100) {
-      console.warn(JSON.stringify({ event: 'activity_warning', operation: 'aqi_job', ...stats }));
-    }
-  }).catch(() => {
-    console.error(JSON.stringify({ event: 'aqi_job_failed' }));
-    process.exitCode = 1;
-  }).finally(() => pool.end());
+  sendEmails({pool, fetch: require('node-fetch'), mail})
+    .then(stats => reportJob(stats))
+    .catch(() => {
+      process.exitCode = 1;
+      return reportJob(null);
+    }).finally(() => pool.end());
 }
 
-module.exports = {sendEmails, LOOKUP_LIMIT, MAIL_LIMIT};
+module.exports = {sendEmails, reportJob, LOOKUP_LIMIT, MAIL_LIMIT};

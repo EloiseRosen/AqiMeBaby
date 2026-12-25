@@ -4,7 +4,7 @@ Custom AQI alerts by location and AQI level: [AqiMeBaby.com](https://www.aqimeba
 
 ## Account security
 
-Set a strong, unique `JWT_SECRET` on the backend. The API assumes one Heroku router in production and accepts browser requests from the apex and www AQI Me Baby origins. Development uses port 3000. Use the same origin for the API by default, or set `REACT_APP_URL` when building a separate frontend.
+Set a strong, unique `JWT_SECRET` on the backend. The API assumes one Heroku router in production and accepts browser requests from the apex and www AQI Me Baby origins. Development uses port 3000. Production always uses same-origin API paths. The legacy `REACT_APP_URL` override works only during local development.
 
 Sessions last seven days and end on password change. Reset links expire in 30 minutes. The newest link works once. Tokens issued before this update will require a new login or a new reset request. No database migration is needed. New passwords need at least 15 characters and must fit in bcrypt's 72-byte input limit.
 
@@ -45,3 +45,19 @@ Counters reset on restart. The scheduler logs `aqi_job_started` and
 `aqi_job_complete` with counts. Notify on `aqi_job_failed`, missing completion
 after a scheduled interval, delivery failures and exhausted budgets. Run
 `npm test` under backend to exercise the warnings with fake services.
+
+For private notification delivery without a log drain, set two optional
+server config variables. Treat both HTTPS URLs as secrets. Neither is a build
+variable. Set neither for logs only.
+
+- `ACTIVITY_WEBHOOK_URL` receives a JSON POST to an operator-controlled receiver.
+  Web warnings contain only service, event, operation and count. They are limited
+  to one warning per operation per five-minute window per worker. Scheduled
+  jobs report failures, aggregate budget warnings and high delivery volume.
+- `AQI_JOB_HEARTBEAT_URL` receives a POST containing only the completion
+  event after a job finishes. Configure a separate uptime monitor to alert on
+  absence beyond the scheduled interval plus a grace period. Inspect job
+  warnings separately for partial failures.
+
+Delivery has a three-second timeout with no redirects or retries. Check
+`activity_delivery_failed` and test both receivers in staging first.

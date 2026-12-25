@@ -3,8 +3,7 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  // Keep the REACT_APP_ prefix from Create React App so the existing
-  // REACT_APP_URL setting (local .env and Heroku config var) keeps working.
+  // Keep the local REACT_APP_URL override and browser Maps configuration.
   envPrefix: 'REACT_APP_',
   server: {
     port: 3000,

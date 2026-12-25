@@ -35,3 +35,19 @@ test('job caps lookups and mail attempts and keeps deferred threshold state', as
   assert.equal(stats.deferred, LOOKUP_LIMIT - MAIL_LIMIT);
   assert(stats.capped);
 });
+
+test('completion heartbeat is separate from high-volume and failed job warnings', async t => {
+  const {reportJob} = require('../../jobs/sendEmails');
+  const calls = [];
+  const send = async (target, body) => calls.push([target, JSON.parse(body)]);
+  const env = {ACTIVITY_WEBHOOK_URL: 'warnings', AQI_JOB_HEARTBEAT_URL: 'heartbeat'};
+  for (const method of ['log', 'warn', 'error']) t.mock.method(console, method, () => {});
+  await reportJob({sent: 1}, env, send);
+  await reportJob({sent: 100}, env, send);
+  await reportJob(null, env, send);
+  assert.deepEqual(calls.map(([key, msg]) => [key, msg.event]), [
+    ['heartbeat', 'aqi_job_complete'], ['heartbeat', 'aqi_job_complete'],
+    ['warnings', 'activity_warning'], ['warnings', 'aqi_job_failed'],
+  ]);
+  assert.deepEqual(calls[0][1], {event: 'aqi_job_complete'});
+});

@@ -222,7 +222,7 @@ app.delete('/api/alerts/:id', checkJwt, async (req, res) => {
 app.get('/api/email', checkJwt, async (req, res) => {
   try {
     const emailQuery = await pool.query('SELECT * FROM account WHERE id = $1', [req.jwtPayload.id]);
-    res.json({email: emailQuery.rows[0].email, confirmed_email: emailQuery.rows[0].confirmed_email});
+    res.json({email: emailQuery.rows[0].email, confirmed_email: emailQuery.rows[0].confirmed_email === true});
   } catch (err) {
     console.error('Unable to retrieve account email');
     res.status(500).json({error: 'an error occurred'});
