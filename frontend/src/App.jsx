@@ -7,7 +7,7 @@ import Alerts from './Alerts';
 import ResetPw from './ResetPw';
 import Footer from './Footer';
 
-const URL = import.meta.env.REACT_APP_URL;
+const URL = import.meta.env.REACT_APP_URL || '';
 
 
 /**
@@ -15,9 +15,9 @@ const URL = import.meta.env.REACT_APP_URL;
  * login/create account, password reset, or account and alerts view. Also has
  * state for logged in, password reset, and display messages.
  */
-function App() {
+function App({ resetToken }) {
   const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [pwResetToken, setPwResetToken] = useState(null);
+  const [pwResetToken, setPwResetToken] = useState(resetToken);
   const [pwResetSuccessMsg, setPwResetSuccessMsg] = useState('');
   const [accountPwResetMsg, setAccountPwResetMsg] = useState('');
 
@@ -62,27 +62,14 @@ function App() {
         }
       }
     }
-    verifyJwt();
+    if (!resetToken) verifyJwt();
   }, []);
 
-  /**
-   * Password reset functionality.
-   * If pwResetToken is in URL, update pwResetToken state so we can show the ResetPw component.
-   */
-  useEffect(() => {
-    const urlParams = new URLSearchParams(window.location.search);
-    const pwResetTokenFromUrl = urlParams.get('pwResetToken');
-    if (pwResetTokenFromUrl) {
-      setPwResetToken(pwResetTokenFromUrl);
-    }
-  }, []);
-  
   /**
    * When password reset is successful, remove password reset token, set password reset success message, and
    * have user log back in.
    */
   function handlePwResetSuccess() {
-    window.history.replaceState({}, document.title, window.location.pathname); // replace current URL with the same URL except pwResetToken removed
     setPwResetToken(null);
     handleUnauthorized(); // have them log back in
     setPwResetSuccessMsg('Password Reset Successfully!');

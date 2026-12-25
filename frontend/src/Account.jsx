@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 
-const URL = import.meta.env.REACT_APP_URL;
+const URL = import.meta.env.REACT_APP_URL || '';
 
 
 /**
@@ -84,14 +84,14 @@ function Account(props) {
    */
   async function handleForgotPwClick() {
     try {
-      props.setAccountPwResetMsg('A password reset email has been sent');
       const response = await fetch(`${URL}/api/requestPasswordReset`, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({'email': email}),
       });
-    } catch (err) {
-      console.error('error:', err);
+      props.setAccountPwResetMsg(response.ok ? await response.text() : (await response.json()).error);
+    } catch {
+      props.setAccountPwResetMsg('Unable to request a password reset. Please try again.');
     }
   }
 
