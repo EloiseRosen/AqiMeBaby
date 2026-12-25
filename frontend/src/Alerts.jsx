@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import InfoBox from './InfoBox';
 
-const URL = import.meta.env.REACT_APP_URL || '';
+import { api } from './api';
 
 
 /**
@@ -46,7 +46,14 @@ function Alerts(props) {
       });
     }
     const script = document.createElement('script');
-    script.src = 'https://maps.googleapis.com/maps/api/js?key=AIzaSyDpjudUTMuqEypYNUkbT5GWIEVBQnV_u78&libraries=places&callback=initAutocomplete';
+    const key = import.meta.env.REACT_APP_MAPS_KEY ||
+      (import.meta.env.PROD ? 'AIzaSyDpjudUTMuqEypYNUkbT5GWIEVBQnV_u78' : '');
+    if (!key) {
+      setErrorMsg('Set a development Maps key to use location search.');
+      return;
+    }
+    script.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(key) +
+      '&libraries=places&callback=initAutocomplete';
     script.async = true;
     script.defer = true;
     document.body.appendChild(script);
@@ -57,9 +64,7 @@ function Alerts(props) {
    */
   async function fetchAlerts() {
     try {
-      const response = await fetch(`${URL}/api/alerts`,
-                                  {headers: {Authorization: localStorage.getItem('token')}}
-      );
+      const response = await api('alerts');
 
       // got back a 401 so we should be logged out (in which case this component doesn't render)
       if (response.status === 401) {
@@ -94,9 +99,9 @@ function Alerts(props) {
       return;
     }
     try {
-      const response = await fetch(`${URL}/api/alerts`, {
+      const response = await api('alerts', {
           method: 'POST', 
-          headers: {'Content-Type': 'application/json', 'Authorization': localStorage.getItem('token')},
+          headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({location: locationInput, aqi: aqiInput, lat: lat, long: long})
         }
       );
@@ -116,7 +121,7 @@ function Alerts(props) {
       fetchAlerts(); // need to get new alerts for display
 
     } catch (err) {
-      setErrorMsg(err);
+      setErrorMsg('Unable to create alert. Please retry.');
     }
   }
 
@@ -126,9 +131,8 @@ function Alerts(props) {
    */
   async function handleDeleteAlert(id) {
     try {
-      const response = await fetch(`${URL}/api/alerts/${id}`, {
-          method: 'DELETE', 
-          headers: {'Authorization': localStorage.getItem('token')}
+      const response = await api(`alerts/${id}`, {
+          method: 'DELETE',
         }
       );
 

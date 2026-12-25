@@ -35,6 +35,24 @@ function signReset(nonce) {
     { audience: 'password-reset', expiresIn: '30m' });
 }
 
+function signConfirmation(account) {
+  return jwt.sign({ id: account.id, nonce: account.email_verification_token },
+    process.env.JWT_SECRET, { audience: 'email-verification', expiresIn: '24h' });
+}
+
+const secure = process.env.NODE_ENV === 'production';
+const cookieName = secure ? '__Host-aqi' : 'aqi';
+const cookieOptions = { secure, httpOnly: true, sameSite: 'lax', path: '/' };
+
+function startSession(res, account) {
+  res.cookie(cookieName, signSession(account), { ...cookieOptions, maxAge: 7 * 86400000 });
+  return res.json({ok: true});
+}
+
+function endSession(res) {
+  res.clearCookie(cookieName, cookieOptions);
+}
+
 function verifyToken(token, audience) {
   if (typeof token !== 'string') return null;
   try {
@@ -45,7 +63,9 @@ function verifyToken(token, audience) {
 }
 
 async function checkJwt(req, res, next) {
-  const session = verifyToken(req.headers.authorization, 'session');
+  const prefix = cookieName + '=';
+  const cookie = req.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(prefix));
+  const session = verifyToken(cookie?.slice(prefix.length), 'session');
   const invalid = { error: 'Please sign in again.' };
   if (!session?.id) return res.status(401).json(invalid);
   try {
@@ -73,4 +93,4 @@ function passwordError(password) {
   if (Buffer.byteLength(password) > 72) return 'Your new password must fit in 72 UTF-8 bytes.';
 }
 
-module.exports = { authLimit, signSession, signReset, verifyToken, checkJwt, validEmail, passwordError };
+module.exports = { startSession, endSession, signConfirmation, authLimit, signSession, signReset, verifyToken, checkJwt, validEmail, passwordError };
